@@ -47,6 +47,10 @@ const nextConfig: NextConfig = {
         protocol: "https",
         hostname: "uploads.teachablecdn.com",
       },
+      {
+        protocol: "https",
+        hostname: "img.youtube.com",
+      }
     ],
   },
 };
