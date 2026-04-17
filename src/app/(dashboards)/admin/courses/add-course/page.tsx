@@ -1,15 +1,19 @@
-import { getCoursesAction } from "@/actions/courseActions";
+import { getCategoriesAction } from "@/actions/categoryActions";
+import { getAllInstructorsAction } from "@/actions/instructorActions";
 import AddCourseForm from "./AddCourseForm";
 import { notFound } from "next/navigation";
 
 const page = async () => {
-  const courses = await getCoursesAction();
-  if (!courses) {
+  const categories = await getCategoriesAction();
+  const instructors = await getAllInstructorsAction();
+
+  if (!categories || !instructors) {
     notFound();
   }
+
   return (
     <>
-      <AddCourseForm courses={courses} />
+      <AddCourseForm categories={categories} instructors={instructors} />
     </>
   );
 };

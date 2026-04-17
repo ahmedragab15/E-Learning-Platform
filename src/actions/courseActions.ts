@@ -1,9 +1,10 @@
 "use server";
 import prisma from "@/lib/db";
-import { Prisma } from "@/generated/prisma";
 import { generateSlug } from "@/lib/slugify";
 import { revalidatePath } from "next/cache";
 import { getUserFromToken } from "@/lib/JWT";
+import { CourseSchemaType } from "@/schema/courseSchema";
+import slugify from "slugify";
 
 export async function getCoursesAction(skip: number = 0, take: number = 1000) {
   try {
@@ -99,7 +100,7 @@ export async function getCourseBySlugAction(slug: string) {
   }
 }
 
-export async function createCourseAction(data: Prisma.CourseCreateInput) {
+export async function createCourseAction(data: CourseSchemaType) {
   try {
     const user = await getUserFromToken();
     if (!user || user.role !== "ADMIN") {
@@ -109,12 +110,31 @@ export async function createCourseAction(data: Prisma.CourseCreateInput) {
         status: 403,
       };
     }
+
+    const { Chapters, ...courseData } = data;
+    const slug = await generateSlug("Course", data.title);
+
     await prisma.course.create({
       data: {
-        ...data,
-        slug: await generateSlug("Course", data.title),
+        ...courseData,
+        slug,
+        Chapters: {
+          create: Chapters.map((chapter) => ({
+            topic: chapter.topic,
+            duration: chapter.duration,
+            details: {
+              create: chapter.details.map((lesson) => ({
+                title: lesson.title,
+                duration: lesson.duration,
+                video: lesson.video,
+                slug: slugify(lesson.title, { lower: true, strict: true }),
+              })),
+            },
+          })),
+        },
       },
     });
+
     revalidatePath("/admin/courses");
     return {
       success: true,
@@ -123,7 +143,85 @@ export async function createCourseAction(data: Prisma.CourseCreateInput) {
     };
   } catch (error) {
     console.error("createCourseAction error:", error);
-    return null;
+    return {
+      success: false,
+      message: "Something went wrong from server",
+      status: 500,
+    };
+  }
+}
+
+export async function updateCourseAction(id: number, data: CourseSchemaType) {
+  try {
+    const user = await getUserFromToken();
+    if (!user || user.role !== "ADMIN") {
+      return {
+        success: false,
+        message: "Unauthorized: Only admins can update courses",
+        status: 403,
+      };
+    }
+
+    const { Chapters, ...courseData } = data;
+
+    // Simple strategy for update: delete existing chapters/lessons and recreate
+    // This is easier for complex nested syncs in this context
+    await prisma.$transaction(async (tx) => {
+      // 1. Delete existing lessons for this course's chapters
+      await tx.lesson.deleteMany({
+        where: {
+          chapter: {
+            courseId: id,
+          },
+        },
+      });
+
+      // 2. Delete existing chapters
+      await tx.chapter.deleteMany({
+        where: {
+          courseId: id,
+        },
+      });
+
+      // 3. Update course and recreate chapters/lessons
+      await tx.course.update({
+        where: { id },
+        data: {
+          ...courseData,
+          Chapters: {
+            create: Chapters.map((chapter) => ({
+              topic: chapter.topic,
+              duration: chapter.duration,
+              details: {
+                create: chapter.details.map((lesson) => ({
+                  title: lesson.title,
+                  duration: lesson.duration,
+                  video: lesson.video,
+                  slug: slugify(lesson.title, { lower: true, strict: true }),
+                })),
+              },
+            })),
+          },
+        },
+      });
+    });
+
+    revalidatePath("/admin/courses");
+    revalidatePath(`/all-courses/${data.title}`); // Potential slug change if title changes?
+    // Note: In a real app, you might NOT want to change the slug if title changes to avoid broken links.
+    
+    return {
+      success: true,
+      message: "Course updated successfully",
+      status: 200,
+    };
+  } catch (error) {
+    console.error("updateCourseAction error:", error);
+    return {
+      success: false,
+      message: "Something went wrong from server",
+      status: 500,
+    };
   }
 }
 
